@@ -408,14 +408,21 @@
                         const ultimo = parsed[parsed.length - 1];
                         const nextDate = new Date(ultimo.dateObj.getFullYear(), ultimo.dateObj.getMonth() + 1, 1);
                         const nextISO = `${nextDate.getFullYear()}-${String(nextDate.getMonth() + 1).padStart(2, '0')}`;
+                        
+                        let proyVal = ultimo.value;
+                        const cp = State.data.settings.customProjection;
+                        if (cp && cp.month === nextISO) {
+                            proyVal = cp.value;
+                        }
+
                         parsed.push({
                             dateObj: nextDate,
                             label: nextDate.toLocaleDateString('es-ES', { month: 'short', year: 'numeric' }),
-                            value: ultimo.value,   // proyección = último valor conocido
+                            value: proyVal,   // proyección = último valor conocido o custom
                             isEstimated: true,
                             iso: nextISO
                         });
-                        console.info(`[+1 mes] Proyección ${nextISO} = ${ultimo.value}% (último oficial: ${ultimo.iso})`);
+                        console.info(`[+1 mes] Proyección ${nextISO} = ${proyVal}% (último oficial: ${ultimo.iso})`);
                     }
 
                     State.data.inflationData = parsed;
@@ -454,12 +461,20 @@
                 // +1 mes proyectado
                 const ultimo = data[data.length - 1];
                 const nextDate = new Date(ultimo.dateObj.getFullYear(), ultimo.dateObj.getMonth() + 1, 1);
+                const nextISO = `${nextDate.getFullYear()}-${String(nextDate.getMonth() + 1).padStart(2, '0')}`;
+                
+                let proyVal = ultimo.value;
+                const cp = State.data.settings.customProjection;
+                if (cp && cp.month === nextISO) {
+                    proyVal = cp.value;
+                }
+
                 data.push({
                     dateObj: nextDate,
                     label: nextDate.toLocaleDateString('es-ES', { month: 'short', year: 'numeric' }),
-                    value: ultimo.value,
+                    value: proyVal,
                     isEstimated: true,
-                    iso: `${nextDate.getFullYear()}-${String(nextDate.getMonth() + 1).padStart(2, '0')}`
+                    iso: nextISO
                 });
                 data.sort((a, b) => a.dateObj - b.dateObj);
                 State.data.inflationData = data;
@@ -527,6 +542,19 @@
                 }
             },
 
+            updateProjection(val, iso) {
+                const num = parseFloat(val);
+                if (!isNaN(num)) {
+                    State.data.settings.customProjection = { month: iso, value: num };
+                    State.save();
+                    const proyData = State.data.inflationData.find(d => d.iso === iso && d.isEstimated);
+                    if (proyData) {
+                        proyData.value = num;
+                    }
+                    App.render();
+                }
+            },
+
             populateSelects() {
                 const data = State.data.inflationData.filter(d => d.value !== null);
                 ['start-month', 'end-month'].forEach(id => {
@@ -590,10 +618,20 @@
                 last6.forEach((item, idx) => {
                     const high = item.value > 10;
                     const esProy = item.isEstimated && idx === 0;
+                    
+                    let valHtml = `${item.value.toFixed(2)}%`;
+                    if (esProy) {
+                        valHtml = `<div class="flex items-center justify-end gap-1" title="Editar proyección">
+                            <i class="fa-solid fa-pen text-[10px] text-teal-400"></i>
+                            <input type="number" step="0.1" class="w-16 bg-white border border-teal-200 rounded px-1 py-0.5 text-right outline-none focus:border-teal-500 font-bold text-teal-700" value="${item.value.toFixed(2)}" onchange="App.updateProjection(this.value, '${item.iso}')" onclick="this.select()">
+                            <span class="text-teal-700">%</span>
+                        </div>`;
+                    }
+
                     hbody.innerHTML += `
                 <tr class="hover:bg-teal-50 transition-colors">
                     <td class="td capitalize">${item.label}</td>
-                    <td class="td text-right font-mono font-bold ${high ? 'text-red-500' : 'text-teal-600'}">${item.value.toFixed(2)}%</td>
+                    <td class="td text-right font-mono font-bold ${esProy ? '' : (high ? 'text-red-500' : 'text-teal-600')}">${valHtml}</td>
                     <td class="td text-center">
                         <span class="${item.isEstimated ? 'tag-nom' : 'tag-ofic'} text-xs px-2 py-0.5 rounded-full font-semibold">
                             ${esProy ? 'Proy.' : item.isEstimated ? 'Est.' : 'Oficial'}
