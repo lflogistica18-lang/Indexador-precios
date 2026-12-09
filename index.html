@@ -361,28 +361,57 @@
                 setStatus('loading', 'Conectando...');
 
                 try {
-                    const res = await fetch(
-                        'https://apis.datos.gob.ar/series/api/series/?ids=145.3_INGNACUAL_DICI_M_38&limit=5000&format=json'
-                    );
-                    if (!res.ok) throw new Error('HTTP ' + res.status);
-                    const json = await res.json();
-                    if (!json.data?.length) throw new Error('Sin datos');
+                    // Fuentes: API oficial datos.gob.ar y, si falla, ArgentinaDatos (replica INDEC)
+                    const fetchJSON = async (url, ms = 10000) => {
+                        const ctrl = new AbortController();
+                        const t = setTimeout(() => ctrl.abort(), ms);
+                        try {
+                            const r = await fetch(url, { signal: ctrl.signal });
+                            if (!r.ok) throw new Error('HTTP ' + r.status);
+                            return await r.json();
+                        } finally { clearTimeout(t); }
+                    };
+                    const sources = [
+                        {
+                            name: 'Oficial INDEC',
+                            load: async () => {
+                                const j = await fetchJSON('https://apis.datos.gob.ar/series/api/series/?ids=145.3_INGNACUAL_DICI_M_38&start_date=2022-01-01&limit=1000&format=json');
+                                return (j.data || []).map(x => [x[0], x[1]]);
+                            }
+                        },
+                        {
+                            name: 'INDEC vía ArgentinaDatos',
+                            load: async () => {
+                                const j = await fetchJSON('https://api.argentinadatos.com/v1/finanzas/indices/inflacion');
+                                return (Array.isArray(j) ? j : []).map(x => [x.fecha.slice(0, 7) + '-01', x.valor]);
+                            }
+                        }
+                    ];
+                    let rows = null, sourceName = '';
+                    for (const src of sources) {
+                        try {
+                            const r = (await src.load()).filter(x => x[1] !== null && x[1] !== undefined);
+                            if (!r.length) throw new Error('Sin datos');
+                            rows = r; sourceName = src.name;
+                            break;
+                        } catch (err) {
+                            console.warn(`[API] ${src.name} falló:`, err);
+                        }
+                    }
+                    if (!rows) throw new Error('Todas las fuentes fallaron');
+                    const json = { data: rows };
 
-                    // Detectar formato decimal (0.06) o porcentaje (6)
-                    const sample = json.data.slice(-12).map(x => x[1]).filter(v => v !== null);
+                    // Detectar escala de la serie completa: decimal (0.022) o porcentaje (2.2).
+                    // Se decide por la mediana de los últimos 12 meses, no valor por valor,
+                    // para no confundir un 0.8% real con un decimal.
+                    const sample = json.data.slice(-12).map(x => x[1]);
                     const sorted = [...sample].sort((a, b) => a - b);
                     const median = sorted[Math.floor(sorted.length / 2)];
-                    const isDecimal = median !== null && median < 2;
+                    const scale = median < 0.5 ? 100 : 1;
 
-                    // Fix #3 — truncar en lugar de redondear (toFixed redondea al último dígito)
+                    // Truncar en lugar de redondear
                     const truncar2 = v => Math.trunc(v * 100) / 100;
-
-                    // Fix #4 — detección de formato robusta: acepta 3.7, 0.037, etc.
-                    const normalizar = raw => {
-                        if (raw > 20) return raw / 100;   // viene como 374 → porcentaje entero mal escalado
-                        if (raw < 1)  return raw * 100;   // viene como 0.037 → decimal puro
-                        return raw;                        // viene como 3.7 → porcentaje directo (lo más común)
-                    };
+                    const normalizar = raw => raw * scale;
 
                     // Parsear registros desde 2022, filtrar nulls
                     let parsed = json.data
@@ -426,7 +455,7 @@
                     }
 
                     State.data.inflationData = parsed;
-                    setStatus('ok', 'Oficial INDEC');
+                    setStatus('ok', sourceName);
 
                     // Período por defecto: últimos 3 meses
                     if (!State.data.settings.endMonth && parsed.length > 0) {
