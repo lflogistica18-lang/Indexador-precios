@@ -239,7 +239,7 @@
                     </span>
                     <div>
                         <p class="text-sm font-bold text-teal-800" id="api-status-text">Conectando...</p>
-                        <p class="text-xs text-teal-400">datos.gob.ar</p>
+                        <p class="text-xs text-teal-400" id="api-status-host"></p>
                     </div>
                 </div>
             </div>
@@ -346,7 +346,7 @@
 
         const Logic = {
             async fetchInflationData() {
-                const setStatus = (type, txt) => {
+                const setStatus = (type, txt, host = '') => {
                     const icons = {
                         loading: '<i class="fa-solid fa-circle-notch fa-spin text-yellow-400 text-2xl"></i>',
                         ok: '<i class="fa-solid fa-satellite-dish text-teal-500 text-2xl"></i>',
@@ -355,6 +355,7 @@
                     const dots = { loading: 'bg-yellow-400', ok: 'bg-teal-400', error: 'bg-red-400' };
                     document.getElementById('api-status-icon').innerHTML = icons[type];
                     document.getElementById('api-status-text').textContent = txt;
+                    document.getElementById('api-status-host').textContent = host;
                     document.getElementById('api-status-dot').className = `h-2.5 w-2.5 rounded-full mt-1 ${dots[type]}`;
                 };
 
@@ -374,6 +375,7 @@
                     const sources = [
                         {
                             name: 'INDEC vía ArgentinaDatos',
+                            host: 'argentinadatos.com',
                             load: async () => {
                                 const j = await fetchJSON('https://api.argentinadatos.com/v1/finanzas/indices/inflacion');
                                 return (Array.isArray(j) ? j : []).map(x => [x.fecha.slice(0, 7) + '-01', x.valor]);
@@ -381,18 +383,19 @@
                         },
                         {
                             name: 'Oficial INDEC',
+                            host: 'datos.gob.ar',
                             load: async () => {
                                 const j = await fetchJSON('https://apis.datos.gob.ar/series/api/series/?ids=145.3_INGNACUAL_DICI_M_38&start_date=2022-01-01&limit=1000&format=json');
                                 return (j.data || []).map(x => [x[0], x[1]]);
                             }
                         }
                     ];
-                    let rows = null, sourceName = '';
+                    let rows = null, sourceName = '', sourceHost = '';
                     for (const src of sources) {
                         try {
                             const r = (await src.load()).filter(x => x[1] !== null && x[1] !== undefined);
                             if (!r.length) throw new Error('Sin datos');
-                            rows = r; sourceName = src.name;
+                            rows = r; sourceName = src.name; sourceHost = src.host;
                             break;
                         } catch (err) {
                             console.warn(`[API] ${src.name} falló:`, err);
@@ -455,7 +458,7 @@
                     }
 
                     State.data.inflationData = parsed;
-                    setStatus('ok', sourceName);
+                    setStatus('ok', sourceName, sourceHost);
 
                     // Período por defecto: últimos 3 meses
                     if (!State.data.settings.endMonth && parsed.length > 0) {
@@ -466,7 +469,7 @@
 
                 } catch (e) {
                     console.error('[API Error]', e);
-                    setStatus('error', 'Sin conexión — datos demo');
+                    setStatus('error', 'Sin conexión — datos demo', 'valores de ejemplo, no oficiales');
                     await this.mockData();
                 }
             },
